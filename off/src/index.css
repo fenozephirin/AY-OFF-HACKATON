@@ -1,0 +1,251 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #f8fafc;
+  --color-secondary: #f1f5f9;
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-bg: #f8fafc;
+  --color-bg-card: rgba(255, 255, 255, 0.82);
+  --color-text: #0f172a;
+  --color-text-muted: #64748b;
+  --color-border: rgba(37, 99, 235, 0.12);
+  /* Progress bar */
+  --progress-track: rgba(37, 99, 235, 0.12);
+  --progress-fill-start: #2563eb;
+  --progress-fill-end: #1d4ed8;
+}
+
+.dark {
+  --color-bg: #0f172a;
+  --color-bg-card: rgba(30, 41, 59, 0.80);
+  --color-text: #f8fafc;
+  --color-text-muted: #94a3b8;
+  --color-border: rgba(59, 130, 246, 0.18);
+  --color-primary: #1e293b;
+  --color-secondary: #334155;
+  --color-accent: #3b82f6;
+  --color-accent-hover: #2563eb;
+  --progress-track: rgba(59, 130, 246, 0.15);
+  --progress-fill-start: #3b82f6;
+  --progress-fill-end: #2563eb;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Poppins', 'Inter', system-ui, sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+/* ════════════════════════════════════════
+   GLASSMORPHISM — Système de cartes
+   ════════════════════════════════════════ */
+
+/* Carte principale avec glassmorphisme fort */
+.glass-card {
+  background: var(--color-bg-card);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid var(--color-border);
+  box-shadow:
+    0 8px 32px -8px rgba(37, 99, 235, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.glass-card:hover {
+  border-color: rgba(37, 99, 235, 0.35);
+  box-shadow:
+    0 20px 50px -12px rgba(37, 99, 235, 0.20),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.dark .glass-card {
+  box-shadow:
+    0 8px 32px -8px rgba(37, 99, 235, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.dark .glass-card:hover {
+  border-color: rgba(59, 130, 246, 0.45);
+  box-shadow:
+    0 20px 50px -12px rgba(59, 130, 246, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Panneau glassmorphisme léger */
+.glass-panel {
+  background: rgba(248, 250, 252, 0.70);
+  backdrop-filter: blur(20px) saturate(1.6);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  border: 1px solid rgba(37, 99, 235, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.dark .glass-panel {
+  background: rgba(15, 23, 42, 0.65);
+  border-color: rgba(59, 130, 246, 0.20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Carte d'accueil IA / Message héro — glassmorphisme premium */
+.glass-hero {
+  background: linear-gradient(
+    135deg,
+    rgba(37, 99, 235, 0.08) 0%,
+    rgba(248, 250, 252, 0.75) 60%,
+    rgba(99, 102, 241, 0.06) 100%
+  );
+  backdrop-filter: blur(24px) saturate(1.8);
+  -webkit-backdrop-filter: blur(24px) saturate(1.8);
+  border: 1px solid rgba(37, 99, 235, 0.20);
+  box-shadow:
+    0 12px 40px -10px rgba(37, 99, 235, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(37, 99, 235, 0.06);
+}
+
+.dark .glass-hero {
+  background: linear-gradient(
+    135deg,
+    rgba(37, 99, 235, 0.15) 0%,
+    rgba(30, 41, 59, 0.70) 60%,
+    rgba(99, 102, 241, 0.10) 100%
+  );
+  border-color: rgba(59, 130, 246, 0.25);
+  box-shadow:
+    0 12px 40px -10px rgba(59, 130, 246, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* ════════════════════════════════════════
+   PROGRESS BARS — Style moderne raffiné
+   ════════════════════════════════════════ */
+
+.progress-track {
+  background: var(--progress-track);
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+}
+
+.progress-track::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.progress-fill {
+  background: linear-gradient(
+    90deg,
+    var(--progress-fill-start) 0%,
+    #3b82f6 50%,
+    var(--progress-fill-end) 100%
+  );
+  border-radius: 999px;
+  position: relative;
+  transition: width 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 0 10px rgba(37, 99, 235, 0.45);
+}
+
+.progress-fill::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 40%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.35) 0%,
+    transparent 100%
+  );
+  border-radius: 999px;
+}
+
+/* ════════════════════════════════════════
+   GRADIENT TEXT
+   ════════════════════════════════════════ */
+
+.text-gradient {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 50%, #60a5fa 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.text-gradient-warm {
+  background: linear-gradient(135deg, var(--color-text) 0%, #2563eb 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ════════════════════════════════════════
+   SHADOWS — Utilitaires
+   ════════════════════════════════════════ */
+
+.shadow-warm {
+  box-shadow: 0 8px 28px -6px rgba(37, 99, 235, 0.16);
+}
+
+.shadow-warm-lg {
+  box-shadow: 0 20px 50px -12px rgba(37, 99, 235, 0.28);
+}
+
+/* ════════════════════════════════════════
+   CUSTOM SCROLLBAR
+   ════════════════════════════════════════ */
+
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: var(--color-bg); }
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #2563eb, #1d4ed8);
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover { background: #1d4ed8; }
+
+/* ════════════════════════════════════════
+   ANIMATIONS UTILITAIRES
+   ════════════════════════════════════════ */
+
+@keyframes pulse-glow {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.75; transform: scale(1.04); }
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 2.5s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255,255,255,0.18) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 2s linear infinite;
+}
