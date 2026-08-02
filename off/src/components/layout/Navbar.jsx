@@ -28,21 +28,37 @@ export default function Navbar() {
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
 
   useEffect(() => {
+    let isMounted = true;
     async function checkUnread() {
-      if (currentUser) {
+      if (!currentUser) return;
+      try {
         const count = await getNombreMessagesNonLus(currentUser.uid);
-        setUnreadCount(count);
+        if (isMounted) setUnreadCount(count);
+      } catch (err) {
+        console.warn('[Navbar] getNombreMessagesNonLus failed:', err);
       }
     }
     checkUnread();
+    return () => { isMounted = false; };
   }, [currentUser]);
 
   useEffect(() => {
     if (!currentUser) return;
-    const unsub = ecouterNotifications(currentUser.uid, (notifs) => {
-      setUnreadNotifCount(notifs.filter((n) => !n.lue).length);
-    });
-    return () => unsub();
+    let isMounted = true;
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = ecouterNotifications(currentUser.uid, (notifs) => {
+        if (!isMounted) return;
+        setUnreadNotifCount(notifs.filter((n) => !n.lue).length);
+      });
+    } catch (err) {
+      console.warn('[Navbar] ecouterNotifications failed:', err);
+      setUnreadNotifCount(0);
+    }
+    return () => {
+      isMounted = false;
+      unsubscribe?.();
+    };
   }, [currentUser]);
 
   const handleLogout = async () => {

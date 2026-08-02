@@ -22,6 +22,8 @@ export default function VideoCallModal({
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
   const [callStatus, setCallStatus] = useState('Connecté'); // 'Sonnerie...' | 'Connecté' | 'En attente...'
+  const [micLevel, setMicLevel] = useState(0);
+  const [mediaError, setMediaError] = useState(null);
 
   // Room states
   const [roomData, setRoomData] = useState(null);
@@ -31,6 +33,10 @@ export default function VideoCallModal({
   const [invitedFriends, setInvitedFriends] = useState({});
 
   const localVideoRef = useRef(null);
+  const localStreamRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const analyserRef = useRef(null);
+  const animationFrameRef = useRef(null);
 
   // Timer de durée d'appel
   useEffect(() => {
@@ -44,33 +50,104 @@ export default function VideoCallModal({
     return () => clearInterval(timer);
   }, [isOpen]);
 
-  // WebRTC / Caméra locale simulation
+  // Capture locale audio/vidéo et analyse micro
   useEffect(() => {
-    if (!isOpen || callType === 'audio') return;
+    if (!isOpen) return;
+    const captureConstraints = {
+      audio: true,
+      video: callType !== 'audio',
+    };
 
-    async function setupCamera() {
+    const attemptCapture = async () => {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: true,
-        });
+        if (!window.isSecureContext && !location.hostname.startsWith('localhost')) {
+          throw new Error('Contexte non sécurisé - getUserMedia requiert HTTPS ou localhost.');
+        }
+        const stream = await navigator.mediaDevices.getUserMedia(captureConstraints);
+        localStreamRef.current = stream;
+
         if (localVideoRef.current) {
           localVideoRef.current.srcObject = stream;
         }
+
+        if (!audioContextRef.current) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          audioContextRef.current = new AudioCtx();
+        }
+
+        if (analyserRef.current) {
+          analyserRef.current.disconnect();
+          analyserRef.current = null;
+        }
+
+        const source = audioContextRef.current.createMediaStreamSource(stream);
+        const analyser = audioContextRef.current.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        analyserRef.current = analyser;
+
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+        const update = () => {
+          analyser.getByteFrequencyData(dataArray);
+          const sum = dataArray.reduce((acc, value) => acc + value, 0);
+          const level = Math.min(1, Math.max(0, sum / dataArray.length / 255));
+          setMicLevel(level);
+          animationFrameRef.current = requestAnimationFrame(update);
+        };
+
+        if (animationFrameRef.current) {
+          cancelAnimationFrame(animationFrameRef.current);
+        }
+        update();
+        setMediaError(null);
       } catch (err) {
-        console.warn('[VideoCallModal] Erreur caméra réelle (fallback simulation) :', err.message);
+        console.warn('[VideoCallModal] Erreur capture média :', err.name, err.message || err);
+        const userMsg = err.name === 'NotAllowedError' ?
+          "Permissions refusées — vérifie l'autorisation caméra/micro dans le navigateur." :
+          (err.message || 'Impossible d\'accéder au micro/caméra. Vérifie les permissions du navigateur.');
+        setMediaError(userMsg);
       }
     }
 
-    setupCamera();
+    attemptCapture();
 
     return () => {
-      if (localVideoRef.current && localVideoRef.current.srcObject) {
-        const tracks = localVideoRef.current.srcObject.getTracks();
-        tracks.forEach((t) => t.stop());
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+      if (analyserRef.current) {
+        analyserRef.current.disconnect();
+        analyserRef.current = null;
+      }
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = null;
       }
     };
-  }, [isOpen, callType, cameraActive]);
+  }, [isOpen, callType]);
+
+  const retryCapture = async () => {
+    setMediaError(null);
+    try {
+      await (async () => {
+        const captureConstraints = { audio: true, video: callType !== 'audio' };
+        if (!window.isSecureContext && !location.hostname.startsWith('localhost')) {
+          throw new Error('Contexte non sécurisé - getUserMedia requiert HTTPS ou localhost.');
+        }
+        const stream = await navigator.mediaDevices.getUserMedia(captureConstraints);
+        localStreamRef.current = stream;
+        if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+      })();
+      setMediaError(null);
+    } catch (e) {
+      console.warn('retryCapture failed:', e.name, e.message);
+      setMediaError(e.message || 'Erreur lors de la tentative d\'accès au média.');
+    }
+  };
 
   // Polling des détails de la room et des demandes d'accès si en mode room
   useEffect(() => {
@@ -98,6 +175,13 @@ export default function VideoCallModal({
     fetchRoomState();
     return () => { active = false; };
   }, [isOpen, roomId]);
+
+  useEffect(() => {
+    if (!localStreamRef.current) return;
+    localStreamRef.current.getAudioTracks().forEach((track) => {
+      track.enabled = micActive;
+    });
+  }, [micActive]);
 
   // Action: Répondre à une demande d'accès (Accepter / Refuser)
   const handleRespondRequest = async (requestId, targetUserId, action) => {
@@ -198,6 +282,19 @@ export default function VideoCallModal({
               </button>
             </div>
           </div>
+          {mediaError && (
+            <div className="p-3 bg-amber-950/20 text-amber-100 text-sm flex items-start gap-3">
+              <div className="flex-1">
+                <div className="font-semibold">Problème d'accès caméra/micro</div>
+                <div className="text-xs mt-1">{mediaError}</div>
+                <div className="text-xs mt-2">Conseils: autorise la caméra/micro dans l'icône cadenas à gauche de l'URL ou dans Paramètres → Site settings.</div>
+                <div className="flex gap-2 mt-2">
+                  <button onClick={retryCapture} className="px-3 py-1 bg-[#2563eb] text-white rounded-xl text-xs">Réessayer</button>
+                  <a target="_blank" rel="noreferrer" href="https://support.google.com/chrome/answer/2693767" className="px-3 py-1 bg-gray-700 text-white rounded-xl text-xs">Aide permissions</a>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* BANDEAU DEMANDES EN ATTENTE (Réservé à l'Hôte de la Room) */}
           {isRoomMode && roomData?.isHost && pendingRequests.length > 0 && (
@@ -264,9 +361,10 @@ export default function VideoCallModal({
                       Caméra désactivée
                     </div>
                   )}
-                  <span className="absolute bottom-3 left-3 px-3 py-1 bg-black/60 text-white font-bold text-xs rounded-xl backdrop-blur-md">
-                    Vous ({currentUser?.displayName || currentUser?.username || 'Moi'})
-                  </span>
+                  <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 text-[10px] text-white/90 bg-black/60 px-3 py-1 rounded-xl backdrop-blur-md">
+                    <span>Vous ({currentUser?.displayName || currentUser?.username || 'Moi'})</span>
+                    <span>{micActive ? `Mic ${Math.round(micLevel * 100)}%` : 'Micro coupé'}</span>
+                  </div>
                 </div>
 
                 {/* Second participant ou grille de room */}
@@ -299,15 +397,27 @@ export default function VideoCallModal({
 
           {/* BARRE DE CONTRÔLE INFÉRIEURE */}
           <div className="p-4 bg-black/60 border-t border-white/10 flex items-center justify-center gap-4 z-20">
-            {/* Micro */}
-            <button
-              onClick={() => setMicActive(!micActive)}
-              className={`p-4 rounded-2xl font-bold transition-all shadow-lg ${
-                micActive ? 'bg-slate-800 text-white hover:bg-slate-700' : 'bg-red-500 text-white'
-              }`}
-            >
-              {micActive ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                onClick={() => setMicActive(!micActive)}
+                className={`p-4 rounded-2xl font-bold transition-all shadow-lg ${
+                  micActive ? 'bg-slate-800 text-white hover:bg-slate-700' : 'bg-red-500 text-white'
+                }`}
+                title={micActive ? 'Coupure micro' : 'Activer micro'}
+              >
+                {micActive ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
+              </button>
+
+              <div className="min-w-[140px] text-[10px] text-left">
+                <div className="text-[10px] uppercase tracking-[0.2em] text-white/60">Niveau micro</div>
+                <div className="h-2 rounded-full bg-white/10 overflow-hidden mt-1">
+                  <div
+                    className={`h-full rounded-full ${micActive ? 'bg-emerald-400' : 'bg-red-500'}`}
+                    style={{ width: `${micActive ? Math.max(10, micLevel * 100) : 0}%` }}
+                  />
+                </div>
+              </div>
+            </div>
 
             {/* Caméra */}
             {callType !== 'audio' && (

@@ -1,8 +1,9 @@
 import {
   collection, addDoc, query, where, orderBy, onSnapshot,
-  getDocs, doc, updateDoc, serverTimestamp, or
+  getDocs, doc, updateDoc, serverTimestamp
 } from 'firebase/firestore';
-import { db } from './config';
+import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { db, storage } from './config';
 
 /**
  * Envoie un message entre deux utilisateurs.
@@ -27,31 +28,84 @@ export async function envoyerMessage(expediteurId, destinataireId, contenu, cour
   }
 }
 
+export async function envoyerMessageFichier(expediteurId, destinataireId, file, coursId = null, projetId = null) {
+  if (!expediteurId || !destinataireId || !file) return null;
+
+  try {
+    const filePath = `messages/${expediteurId}_${destinataireId}/${Date.now()}_${file.name}`;
+    const storageReference = storageRef(storage, filePath);
+    await uploadBytes(storageReference, file);
+    const fileUrl = await getDownloadURL(storageReference);
+
+    const messageData = {
+      id_expediteur: expediteurId,
+      id_destinataire: destinataireId,
+      id_cours: coursId,
+      id_projet: projetId,
+      contenu: '',
+      file_url: fileUrl,
+      file_name: file.name,
+      file_type: file.type || 'application/octet-stream',
+      file_size: file.size || 0,
+      date_envoi: serverTimestamp(),
+      lu: false,
+    };
+
+    const docRef = await addDoc(collection(db, 'messages'), messageData);
+    return { id: docRef.id, ...messageData };
+  } catch (e) {
+    console.error("Erreur envoyerMessageFichier :", e);
+    return null;
+  }
+}
+
 /**
  * Écoute en temps réel la conversation entre deux utilisateurs.
  */
 export function getConversation(userId1, userId2, callback) {
-  // On écoute les messages envoyés par l'un à l'autre et inversement
-  const q = query(
+  const q1 = query(
     collection(db, 'messages'),
-    where('id_expediteur', 'in', [userId1, userId2]),
+    where('id_expediteur', '==', userId1),
+    where('id_destinataire', '==', userId2),
+    orderBy('date_envoi', 'asc')
+  );
+  const q2 = query(
+    collection(db, 'messages'),
+    where('id_expediteur', '==', userId2),
+    where('id_destinataire', '==', userId1),
     orderBy('date_envoi', 'asc')
   );
 
-  return onSnapshot(q, (snapshot) => {
-    const messages = [];
+  const buildMessages = (snapshot) => {
+    const results = [];
     snapshot.forEach((docSnap) => {
-      const data = docSnap.data();
-      // Filtrer pour ne garder que les messages de cette conversation
-      if (
-        (data.id_expediteur === userId1 && data.id_destinataire === userId2) ||
-        (data.id_expediteur === userId2 && data.id_destinataire === userId1)
-      ) {
-        messages.push({ id: docSnap.id, ...data });
-      }
+      results.push({ id: docSnap.id, ...docSnap.data() });
     });
-    callback(messages);
+    return results;
+  };
+
+  const emitMergedMessages = (snap1, snap2) => {
+    const allMessages = [...buildMessages(snap1), ...buildMessages(snap2)];
+    allMessages.sort((a, b) => (a.date_envoi?.seconds || 0) - (b.date_envoi?.seconds || 0));
+    callback(allMessages);
+  };
+
+  let lastSnap1 = null;
+  let lastSnap2 = null;
+
+  const unsub1 = onSnapshot(q1, (snapshot) => {
+    lastSnap1 = snapshot;
+    if (lastSnap2) emitMergedMessages(lastSnap1, lastSnap2);
   });
+  const unsub2 = onSnapshot(q2, (snapshot) => {
+    lastSnap2 = snapshot;
+    if (lastSnap1) emitMergedMessages(lastSnap1, lastSnap2);
+  });
+
+  return () => {
+    unsub1();
+    unsub2();
+  };
 }
 
 /**

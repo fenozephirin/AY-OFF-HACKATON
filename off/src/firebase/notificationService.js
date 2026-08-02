@@ -38,11 +38,18 @@ export function ecouterNotifications(userId, callback) {
     orderBy('date', 'desc')
   );
 
-  return onSnapshot(q, (snap) => {
-    const notifs = [];
-    snap.forEach((d) => notifs.push({ id: d.id, ...d.data() }));
-    callback(notifs);
-  });
+  return onSnapshot(
+    q,
+    (snap) => {
+      const notifs = [];
+      snap.forEach((d) => notifs.push({ id: d.id, ...d.data() }));
+      callback(notifs);
+    },
+    (error) => {
+      console.warn('Erreur ecouterNotifications :', error);
+      callback([]);
+    }
+  );
 }
 
 /**

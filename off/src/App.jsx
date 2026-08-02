@@ -274,6 +274,16 @@ function AnimatedRoutes() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/conference/:roomId"
+            element={
+              <ProtectedRoute>
+                <PageTransition>
+                  <VideoConference />
+                </PageTransition>
+              </ProtectedRoute>
+            }
+          />
 
           {/* Route 404 Wildcard */}
           <Route

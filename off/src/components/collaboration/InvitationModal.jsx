@@ -56,7 +56,7 @@ export default function InvitationModal({ invitation, onClose }) {
     soundService.playSuccess();
     await accepterSession(invitation.id);
     onClose();
-    navigate(`/conference/${invitation.id}`);
+    navigate(`/video-conference/${invitation.id}`);
   };
 
   const handleRefuse = async () => {

@@ -31,13 +31,18 @@ export default function NotificationCenter({ isOpen, onClose }) {
 
   useEffect(() => {
     if (!currentUser) return;
-
-    const unsubscribe = ecouterNotifications(currentUser.uid, (notifs) => {
-      setNotifications(notifs);
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = ecouterNotifications(currentUser.uid, (notifs) => {
+        setNotifications(notifs);
+        setLoading(false);
+      });
+    } catch (err) {
+      console.warn('[NotificationCenter] ecouterNotifications failed:', err);
+      setNotifications([]);
       setLoading(false);
-    });
-
-    return () => unsubscribe();
+    }
+    return () => unsubscribe?.();
   }, [currentUser]);
 
   // Fermer en cliquant en dehors

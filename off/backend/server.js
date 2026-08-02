@@ -25,7 +25,7 @@ const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 
 // ── MIDDLEWARE ─────────────────────────────────────────────────────────────────
 app.use(cors({
-  origin: [FRONTEND_URL, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+  origin: true, // Autorise dynamiquement le frontend réseau local et renvoie l'origine exacte
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
   credentials: true,
@@ -78,7 +78,7 @@ app.use((err, _req, res, _next) => {
 });
 
 // ── DÉMARRAGE ─────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0',() => {
   console.log('');
   console.log('═══════════════════════════════════════════════════');
   console.log(`🚀 DevHunt Mi-bosy API — port ${PORT}`);

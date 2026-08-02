@@ -159,7 +159,7 @@ export function simulerExecutionConsole(code, langage) {
   let output = `[Console DevHunt — ${timestamp}]\n$ Compilateur ${lang.toUpperCase()} activé...\n`;
 
   if (lang.includes('java')) {
-    output += `javac Main.java && java Main\n————————————————\n[SUCCESS] Hello DevHunt Developer!\nService prêt sur le port 8080.\n✔ Tests unitaires : 4/4 passés.`;
+    output += `javac HelloEquipe.java && java HelloEquipe\n————————————————\nḦello word! c'est l´equipe AY-OFF.\nService prêt sur le port 8080.\n✔ Tests unitaires : 4/4 passés.`;
   } else if (lang.includes('yaml') || lang.includes('ansible')) {
     output += `ansible-playbook -i inventory deploy.yml\n————————————————\nPLAY [Déployer Infrastructure] ***\nTASK [Installer Docker] ok: [srv-node-1]\nPLAY RECAP: ok=3 changed=1 failed=0`;
   } else if (lang.includes('docker')) {
@@ -209,7 +209,7 @@ function getMockProjets() {
       technologies: ['Spring Boot 3', 'Redis', 'Docker', 'JWT'],
       statut: 'En cours',
       progression: 80,
-      fichiers: [{ nom: 'SecurityConfig.java', code: `@Bean\npublic SecurityFilterChain filterChain(HttpSecurity http) throws Exception {\n  return http.csrf(c -> c.disable())\n    .authorizeHttpRequests(a -> a.anyRequest().authenticated())\n    .build();\n}` }],
+      fichiers: [{ nom: 'SecurityConfig.java', code: `public class HelloEquipe {\n    public static void main(String[] args) {\n        System.out.println("Ḧello word!");\n    }\n}` }],
     },
   ];
 }

@@ -14,6 +14,9 @@ import {
   getRessourcesPartagees, getPostsCommunaute, getListeAmis, ajouterAmi, supprimerAmi,
   rechercherUtilisateurs, envoyerMessage, getMessages, ecouterMessages, publierPost, publierRessource
 } from '../firebase/espaceService';
+import { collection, query, where, getDocs } from 'firebase/firestore';
+import { db, storage } from '../firebase/config';
+import { ref as storageRef, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import soundService from '../services/soundService';
 import toast from 'react-hot-toast';
 
@@ -60,7 +63,14 @@ export default function MonEspacePage() {
   // ─── Messagerie directe  // Messagerie Pro (Simulateur WhatsApp / Telegram)
   const [discussionActive, setDiscussionActive] = useState(null);
   const [messagesChat, setMessagesChat] = useState([]);
+  const [pendingMessages, setPendingMessages] = useState([]);
   const [inputMessageVal, setInputMessageVal] = useState('');
+  const fileInputRef = useRef(null);
+  const [fileUploading, setFileUploading] = useState(false);
+  const FILE_MESSAGE_PREFIX = '__FILE_MSG__::';
+  const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB pour l'envoi de fichiers
+  const ALLOWED_PREFIXES = ['image/', 'audio/', 'video/', 'text/'];
+  const ALLOWED_EXACT = ['application/pdf', 'application/zip', 'application/json', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
 
   // Modal d'appel Vidéo / Vocal
   const [callModalState, setCallModalState] = useState({
@@ -110,11 +120,11 @@ export default function MonEspacePage() {
   useEffect(() => {
     if (!currentUser?.uid || !discussionActive?.uid) return;
     // Charger messages initiaux
-    getMessages(currentUser.uid, discussionActive.uid).then(setMessagesChat);
+    refreshConversationMessages();
 
     // Écouter en temps réel
     const unsub = ecouterMessages(currentUser.uid, discussionActive.uid, (msgs) => {
-      setMessagesChat(msgs);
+      setMessagesChat(enrichMessages(msgs));
     });
     return () => unsub && unsub();
   }, [currentUser, discussionActive]);
@@ -122,7 +132,70 @@ export default function MonEspacePage() {
   // Auto-scroll messages
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messagesChat]);
+  }, [messagesChat, pendingMessages]);
+
+  const parseFileMessageText = (text) => {
+    if (typeof text !== 'string' || !text.startsWith(FILE_MESSAGE_PREFIX)) {
+      return null;
+    }
+    try {
+      return JSON.parse(text.slice(FILE_MESSAGE_PREFIX.length));
+    } catch {
+      return null;
+    }
+  };
+
+  const buildFileMessageText = (meta) => `${FILE_MESSAGE_PREFIX}${JSON.stringify(meta)}`;
+
+  const dedupeMessagesById = (msgs) => {
+    const seen = new Set();
+    return msgs.filter((msg) => {
+      if (!msg?.id) return true;
+      if (seen.has(msg.id)) return false;
+      seen.add(msg.id);
+      return true;
+    });
+  };
+
+  const mergeMessagesUnique = (current, incoming) => dedupeMessagesById([...current, ...incoming]);
+
+  const enrichMessages = (msgs) => msgs.map((msg) => {
+    const fileMeta = parseFileMessageText(msg.texte || msg.text);
+    if (fileMeta?.type === 'file') {
+      const enrichedText = msg.texte || msg.text;
+      return {
+        ...msg,
+        file_url: fileMeta.url,
+        file_name: fileMeta.name,
+        file_type: fileMeta.mimeType,
+        file_size: fileMeta.size,
+        fileMessage: true,
+        texte: enrichedText,
+        text: enrichedText,
+      };
+    }
+    return msg;
+  });
+
+  const updatePendingMessage = (id, patch) => {
+    setPendingMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+  };
+
+  const createFileMessageUI = (sentMessage, meta) => {
+    const enriched = enrichMessages([sentMessage])[0];
+    const finalText = enriched.texte || enriched.text;
+    return {
+      ...enriched,
+      file_url: meta.url,
+      file_name: meta.name,
+      file_type: meta.mimeType,
+      file_size: meta.size,
+      texte: finalText,
+      text: finalText,
+      uploading: false,
+      uploadError: false,
+    };
+  };
 
   // ─── Recherche utilisateurs Firebase ────────────────────────────────────
   useEffect(() => {
@@ -165,22 +238,179 @@ export default function MonEspacePage() {
     toast.success(`${ami.nom} retiré de votre réseau.`);
   };
 
-  // ─── Envoyer un message réel ─────────────────────────────────────────────
+  const refreshConversationMessages = async () => {
+    if (!currentUser?.uid || !discussionActive?.uid) return null;
+    try {
+      const msgs = await getMessages(currentUser.uid, discussionActive.uid);
+      const enriched = enrichMessages(msgs);
+      setMessagesChat(enriched);
+      return enriched;
+    } catch (e) {
+      console.error('Erreur rafraîchissement messages :', e);
+      return null;
+    }
+  };
+
+  const mergedMessages = dedupeMessagesById([...messagesChat, ...pendingMessages]);
+
+  useEffect(() => {
+    setPendingMessages([]);
+  }, [discussionActive?.uid]);
+
+  // ─── Envoyer un message réel ─────────────────────────────────────────────────
   const handleSendMessage = async (e) => {
     e.preventDefault();
     if (!inputMessageVal.trim() || !discussionActive) return;
+    const content = inputMessageVal.trim();
+    const receiverId = discussionActive.uid || discussionActive.id;
+
+    const pendingMessage = {
+      id: `pending-text-${Date.now()}`,
+      senderId: currentUser.uid,
+      isMe: true,
+      texte: content,
+      text: content,
+      time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      lu: false,
+    };
+
+    setPendingMessages((prev) => [...prev, pendingMessage]);
+    setInputMessageVal('');
     soundService.playClick();
 
-    const receiverId = discussionActive.uid || discussionActive.id;
-    const newMsg = await envoyerMessage(currentUser.uid, receiverId, inputMessageVal.trim());
-
-    if (newMsg) {
-      setMessagesChat((prev) => [...prev, { ...newMsg, isMe: true }]);
-      setInputMessageVal('');
+    try {
+      const sentMessage = await envoyerMessage(currentUser.uid, receiverId, content);
+      setMessagesChat((prev) => mergeMessagesUnique(prev, enrichMessages([sentMessage])));
+      await refreshConversationMessages();
+      setPendingMessages((prev) => prev.filter((m) => m.id !== pendingMessage.id));
+    } catch (err) {
+      console.error('Erreur envoi message :', err);
+      setPendingMessages((prev) => prev.map((m) => (m.id === pendingMessage.id ? { ...m, uploadError: true, uploading: false } : m)));
+      toast.error('Impossible d’envoyer le message.');
     }
   };
 
   // ─── Console virtuelle ────────────────────────────────────────────────
+  const uploadFileToStorage = async (file, receiverId, tempId) => {
+    const filePath = `mes_espace_messages/${currentUser.uid}_${receiverId}/${Date.now()}_${file.name}`;
+    const storageReference = storageRef(storage, filePath);
+    const uploadTask = uploadBytesResumable(storageReference, file);
+
+    return new Promise((resolve, reject) => {
+      uploadTask.on(
+        'state_changed',
+        (snapshot) => {
+          const progress = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
+          updatePendingMessage(tempId, {
+            progress,
+            uploading: true,
+            uploadError: false,
+          });
+        },
+        (error) => {
+          updatePendingMessage(tempId, {
+            uploading: false,
+            uploadError: true,
+          });
+          reject(error);
+        },
+        async () => {
+          try {
+            const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
+            updatePendingMessage(tempId, {
+              progress: 100,
+              uploading: false,
+              file_url: downloadUrl,
+              uploadError: false,
+            });
+            resolve(downloadUrl);
+          } catch (error) {
+            updatePendingMessage(tempId, {
+              uploading: false,
+              uploadError: true,
+            });
+            reject(error);
+          }
+        }
+      );
+    });
+  };
+
+  const handleFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = null;
+    await handleFileUpload(file);
+  };
+
+  const openFilePicker = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFileUpload = async (file) => {
+    if (!file || !currentUser || !discussionActive) return;
+    const receiverId = discussionActive.uid || discussionActive.id;
+
+    const isAllowedType = ALLOWED_EXACT.includes(file.type) || ALLOWED_PREFIXES.some((p) => file.type.startsWith(p));
+    if (!isAllowedType) {
+      toast.error('Type de fichier non supporté. (images, audio, vidéo, texte, PDF, ZIP)');
+      return;
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      toast.error(`Fichier trop volumineux (max ${Math.round(MAX_FILE_SIZE / 1024 / 1024)} MB)`);
+      return;
+    }
+
+    setFileUploading(true);
+    const tempId = `uploading-${Date.now()}`;
+    const tempMessage = {
+      id: tempId,
+      senderId: currentUser.uid,
+      isMe: true,
+      uploading: true,
+      progress: 0,
+      file_name: file.name,
+      file_type: file.type || 'application/octet-stream',
+      file_size: file.size,
+      time: new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      lu: false,
+    };
+    setPendingMessages((prev) => [...prev, tempMessage]);
+    soundService.playClick();
+
+    try {
+      const downloadUrl = await uploadFileToStorage(file, receiverId, tempId);
+      const fileMeta = {
+        type: 'file',
+        url: downloadUrl,
+        name: file.name,
+        mimeType: file.type || 'application/octet-stream',
+        size: file.size,
+      };
+      updatePendingMessage(tempId, {
+        progress: 100,
+        uploading: false,
+        file_url: downloadUrl,
+        uploadError: false,
+      });
+
+      const payload = buildFileMessageText(fileMeta);
+      const sentMessage = await envoyerMessage(currentUser.uid, receiverId, payload);
+      const sentFileMessage = createFileMessageUI(sentMessage, fileMeta);
+      setMessagesChat((prev) => mergeMessagesUnique(prev, [sentFileMessage]));
+      await refreshConversationMessages();
+      setPendingMessages((prev) => prev.filter((m) => m.id !== tempId));
+      toast.success('Fichier envoyé avec succès.');
+    } catch (err) {
+      console.error('Erreur envoi fichier :', err);
+      setPendingMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, uploading: false, uploadError: true } : m)));
+      toast.error('Échec de l’envoi du fichier.');
+    } finally {
+      setFileUploading(false);
+    }
+  };
+
   const handleRunConsole = () => {
     soundService.playClick();
     setIsCompiling(true);
@@ -498,12 +728,12 @@ export default function MonEspacePage() {
 
                   {/* Messages */}
                   <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                    {messagesChat.length === 0 ? (
+                    {mergedMessages.length === 0 ? (
                       <div className="flex flex-col items-center justify-center h-full text-[var(--color-text-muted)] text-xs text-center">
                         <MessageSquare className="w-10 h-10 mb-2 opacity-30 text-[#2563eb]" />
                         <p>Commencez une conversation avec <strong>{discussionActive.nom}</strong></p>
                       </div>
-                    ) : messagesChat.map((m) => {
+                    ) : mergedMessages.map((m) => {
                       const isMe = m.senderId === currentUser?.uid || m.isMe;
                       return (
                         <div key={m.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
@@ -512,7 +742,48 @@ export default function MonEspacePage() {
                               ? 'bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] text-white rounded-br-none'
                               : 'glass-card text-[var(--color-text)] rounded-bl-none border border-[var(--color-border)]'
                           }`}>
-                            <p>{m.texte || m.text}</p>
+                            {!m.file_url && !m.uploading && (
+                              <p className="whitespace-pre-wrap break-words">{m.texte || m.text}</p>
+                            )}
+
+                            {m.uploading && (
+                              <div className="mt-2 rounded-2xl border border-[#2563eb]/20 bg-white p-3 text-left text-[13px] text-gray-800">
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <p className="truncate font-semibold">{m.file_name || 'Fichier en cours...'}</p>
+                                    <p className="text-[11px] text-gray-500">Téléversement en cours...</p>
+                                  </div>
+                                  <span className="text-[11px] text-[#2563eb]">{m.progress ?? 0}%</span>
+                                </div>
+                                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#e5e7eb]">
+                                  <div className="h-full rounded-full bg-[#2563eb] transition-all duration-200" style={{ width: `${m.progress ?? 0}%` }} />
+                                </div>
+                              </div>
+                            )}
+
+                            {m.file_url && (
+                              <a
+                                href={m.file_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-2 block rounded-2xl border border-[#2563eb]/20 bg-white p-3 text-left text-[13px] text-gray-800 transition hover:bg-[#eff6ff]"
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <p className="truncate font-semibold text-gray-900">{m.file_name || 'Fichier joint'}</p>
+                                    <p className="text-[11px] text-gray-500 truncate">
+                                      {m.file_type || 'Fichier'}{m.file_size ? ` · ${Math.round(m.file_size / 1024)} KB` : ''}
+                                    </p>
+                                  </div>
+                                  <span className="text-[11px] font-semibold text-[#2563eb]">Ouvrir</span>
+                                </div>
+                              </a>
+                            )}
+
+                            {m.uploadError && (
+                              <div className="mt-2 text-[11px] text-red-600">Échec de l’envoi du fichier, réessayez.</div>
+                            )}
+
                             <span className="text-[9px] opacity-60 block text-right mt-1 font-mono">{m.time}</span>
                           </div>
                         </div>
@@ -523,7 +794,13 @@ export default function MonEspacePage() {
 
                   {/* Champ de saisie */}
                   <form onSubmit={handleSendMessage} className="p-3 border-t border-[var(--color-border)] flex items-center gap-2 glass-panel">
-                    <button type="button" className="p-2 text-[var(--color-text-muted)] hover:text-[#2563eb]">
+                    <input ref={fileInputRef} type="file" onChange={handleFileSelected} className="hidden" />
+                    <button
+                      type="button"
+                      onClick={openFilePicker}
+                      className="p-2 text-[var(--color-text-muted)] hover:text-[#2563eb]"
+                      title="Joindre un fichier"
+                    >
                       <Paperclip className="w-4 h-4" />
                     </button>
                     <input

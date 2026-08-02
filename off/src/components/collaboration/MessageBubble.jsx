@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { formatDistanceToNow } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { Link } from 'react-router-dom';
-import { BookOpen, CheckCheck } from 'lucide-react';
+import { BookOpen, CheckCheck, Paperclip } from 'lucide-react';
 import StatutBadge from '../ui/StatutBadge';
 
 export default function MessageBubble({ message, isMine, interlocuteurData }) {
@@ -61,6 +61,53 @@ export default function MessageBubble({ message, isMine, interlocuteurData }) {
               Rejoindre
             </Link>
           </div>
+        )}
+
+        {/* Pièce jointe */}
+        {message.uploading && (
+          <div className="mt-3 block overflow-hidden rounded-2xl border border-[#2563eb]/20 bg-white p-3 text-left">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Paperclip className="w-4 h-4 text-[#2563eb] flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-gray-800">
+                    {message.file_name || 'Fichier en cours...'}
+                  </p>
+                  <p className="text-[10px] text-gray-500 truncate">
+                    Envoi en cours...
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-gray-400">...</span>
+            </div>
+            {message.uploadError && (
+              <div className="mt-2 text-xs text-red-600">Échec de l'envoi</div>
+            )}
+          </div>
+        )}
+
+        {message.file_url && (
+          <a
+            href={message.file_url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 block overflow-hidden rounded-2xl border border-[#2563eb]/20 bg-white p-3 text-left transition hover:bg-[#eff6ff]"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Paperclip className="w-4 h-4 text-[#2563eb] flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-gray-800">
+                    {message.file_name || 'Fichier joint'}
+                  </p>
+                  <p className="text-[10px] text-gray-500 truncate">
+                    {message.file_type || 'Fichier'}{message.file_size ? ` · ${Math.round(message.file_size / 1024)} KB` : ''}
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-[#2563eb]">Télécharger</span>
+            </div>
+          </a>
         )}
 
         {/* Heure et statut de lecture */}

@@ -7,6 +7,7 @@ import {
 import {
   creerRappel, getTousRappels, marquerRappelComplete, supprimerRappel
 } from '../services/rappelService';
+import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
 
 const TYPE_OPTIONS = [
@@ -32,8 +33,15 @@ export default function RappelsPage() {
 
   const loadRappels = async () => {
     setLoading(true);
-    const data = await getTousRappels(currentUser.uid);
-    setRappels(data);
+    try {
+      const data = await getTousRappels(currentUser.uid);
+      console.log('loadRappels result:', data);
+      setRappels(data);
+    } catch (err) {
+      console.error('Erreur loadRappels :', err);
+      toast.error('Impossible de charger les rappels. Vérifie la console pour plus de détails.');
+      setRappels([]);
+    }
     setLoading(false);
   };
 
@@ -41,14 +49,25 @@ export default function RappelsPage() {
     e.preventDefault();
     if (!form.message.trim()) return;
     setSubmitting(true);
-
-    const dateRappel = form.date_rappel ? new Date(form.date_rappel) : new Date();
-    await creerRappel(currentUser.uid, form.type, form.message, dateRappel);
-
-    setForm({ type: 'GENERAL', message: '', date_rappel: '' });
-    setShowForm(false);
-    setSubmitting(false);
-    await loadRappels();
+    try {
+      if (!currentUser || !currentUser.uid) {
+        throw new Error("Utilisateur non connecté");
+      }
+      const dateRappel = form.date_rappel ? new Date(form.date_rappel) : new Date();
+      const createdId = await creerRappel(currentUser.uid, form.type, form.message, dateRappel);
+      if (!createdId) {
+        throw new Error('Enregistrement du rappel échoué (id null)');
+      }
+      toast.success('Rappel créé !');
+      setForm({ type: 'GENERAL', message: '', date_rappel: '' });
+      setShowForm(false);
+      await loadRappels();
+    } catch (err) {
+      console.error('Erreur création rappel :', err);
+      toast.error(err?.message || 'Impossible de créer le rappel. Vérifie la console.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleComplete = async (id) => {

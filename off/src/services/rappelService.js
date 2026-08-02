@@ -1,6 +1,6 @@
 import {
   collection, addDoc, getDocs, doc, updateDoc, deleteDoc,
-  query, where, orderBy, serverTimestamp, onSnapshot
+  query, where, orderBy, serverTimestamp, onSnapshot, Timestamp
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { callGemini } from './geminiService';
@@ -11,17 +11,21 @@ import { callGemini } from './geminiService';
 export async function creerRappel(userId, type, message, dateRappel, coursId = null, leconId = null) {
   if (!userId || !message) return null;
   try {
-    const ref = await addDoc(collection(db, 'rappels'), {
+    const payload = {
       id_utilisateur: userId,
       type,
       message,
-      date_rappel: dateRappel || new Date(),
+      date_rappel: (dateRappel && dateRappel instanceof Date) ? Timestamp.fromDate(dateRappel) : Timestamp.fromDate(new Date()),
       cours_id: coursId,
       lecon_id: leconId,
       complete: false,
       envoye: false,
       date_creation: serverTimestamp(),
-    });
+    };
+
+    console.log('creerRappel payload:', payload);
+    const ref = await addDoc(collection(db, 'rappels'), payload);
+    console.log('creerRappel created id:', ref.id);
     return ref.id;
   } catch (e) {
     console.warn("Erreur creerRappel :", e);
@@ -62,6 +66,7 @@ export async function getTousRappels(userId) {
     const snap = await getDocs(q);
     const rappels = [];
     snap.forEach((d) => rappels.push({ id: d.id, ...d.data() }));
+    console.log('getTousRappels found', rappels.length, 'for user', userId);
     return rappels;
   } catch (e) {
     console.warn("Erreur getTousRappels :", e);

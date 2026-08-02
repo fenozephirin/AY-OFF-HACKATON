@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import basicSsl from '@vitejs/plugin-basic-ssl';
 
 dotenv.config();
 
@@ -63,5 +64,15 @@ function emailPlugin() {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), emailPlugin()],
+  plugins: [
+    react(),
+    emailPlugin(),
+    basicSsl()
+  ],
+  server: {
+    host: true, // Expose le serveur React sur tout le réseau local
+    port: 5173, // Ton port frontend
+    strictPort: true,
+  }
 });
+

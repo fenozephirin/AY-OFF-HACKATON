@@ -12,19 +12,25 @@ import { terminerSession } from '../../services/videoConferenceService';
 import soundService from '../../services/soundService';
 
 export default function VideoConference() {
-  const { sessionId } = useParams();
+  const { roomId } = useParams();
   const navigate = useNavigate();
   const { currentUser } = useAuth();
 
   const [sessionData, setSessionData] = useState(null);
   const [interlocuteur, setInterlocuteur] = useState(null);
   const [callState, setCallState] = useState('prejoin'); // 'prejoin', 'incall', 'ended'
+  const [mediaError, setMediaError] = useState(null);
+  const [micLevel, setMicLevel] = useState(0);
 
   // Contrôles média
   const [micActive, setMicActive] = useState(true);
   const [cameraActive, setCameraActive] = useState(true);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [showChatOverlay, setShowChatOverlay] = useState(false);
+  const audioContextRef = useRef(null);
+  const analyserRef = useRef(null);
+  const animationFrameRef = useRef(null);
+  const localStreamRef = useRef(null);
 
   // Chrono d'appel
   const [callDuration, setCallDuration] = useState(0);
@@ -33,11 +39,11 @@ export default function VideoConference() {
 
   // Charger les données de la session
   useEffect(() => {
-    if (!sessionId || !currentUser) return;
+    if (!roomId || !currentUser) return;
 
     const loadSession = async () => {
       try {
-        const snap = await getDoc(doc(db, 'sessions', sessionId));
+        const snap = await getDoc(doc(db, 'sessions', roomId));
         if (snap.exists()) {
           const data = snap.data();
           setSessionData(data);
@@ -54,28 +60,84 @@ export default function VideoConference() {
       }
     };
     loadSession();
-  }, [sessionId, currentUser]);
+  }, [roomId, currentUser]);
 
   // Gérer la preview caméra locale au montage
   useEffect(() => {
-    if (callState === 'prejoin' || callState === 'incall') {
-      navigator.mediaDevices?.getUserMedia({ video: true, audio: true })
-        .then((stream) => {
-          if (localVideoRef.current) {
-            localVideoRef.current.srcObject = stream;
-          }
-        })
-        .catch((err) => {
-          console.warn("Accès média refusé ou non supporté :", err);
-        });
+    if (callState !== 'prejoin' && callState !== 'incall') return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMediaError("Votre navigateur ne supporte pas l'accès au microphone.");
+      return;
     }
 
+    if (localVideoRef.current?.srcObject) return;
+
+    const getLocalStream = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        if (localVideoRef.current) {
+          localVideoRef.current.srcObject = stream;
+        }
+
+        if (!audioContextRef.current) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          audioContextRef.current = new AudioCtx();
+        }
+
+        if (analyserRef.current) {
+          analyserRef.current.disconnect();
+          analyserRef.current = null;
+        }
+
+        const source = audioContextRef.current.createMediaStreamSource(stream);
+        const analyser = audioContextRef.current.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        analyserRef.current = analyser;
+        localStreamRef.current = stream;
+
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+        const updateLevel = () => {
+          analyser.getByteFrequencyData(dataArray);
+          const sum = dataArray.reduce((acc, value) => acc + value, 0);
+          const level = Math.min(1, Math.max(0, sum / dataArray.length / 255));
+          setMicLevel(level);
+          animationFrameRef.current = requestAnimationFrame(updateLevel);
+        };
+
+        if (animationFrameRef.current) {
+          cancelAnimationFrame(animationFrameRef.current);
+        }
+        updateLevel();
+
+        setMediaError(null);
+      } catch (err) {
+        console.warn("Accès média refusé ou non supporté :", err);
+        setMediaError("Impossible d'accéder au microphone. Vérifie les permissions du navigateur.");
+      }
+    };
+
+    getLocalStream();
+
     return () => {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+      }
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
       if (localVideoRef.current?.srcObject) {
-        localVideoRef.current.srcObject.getTracks().forEach((t) => t.stop());
+        localVideoRef.current.srcObject = null;
+      }
+      if (analyserRef.current) {
+        analyserRef.current.disconnect();
+        analyserRef.current = null;
       }
     };
   }, [callState]);
+
+  
 
   // Chronomètre de la conférence
   useEffect(() => {
@@ -88,16 +150,46 @@ export default function VideoConference() {
     return () => clearInterval(interval);
   }, [callState]);
 
+  const requestAudioVideoAccess = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMediaError("Votre navigateur ne supporte pas l'accès au microphone.");
+      return false;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+      }
+      setMediaError(null);
+      return true;
+    } catch (err) {
+      console.warn('Accès média refusé ou non supporté :', err);
+      setMediaError("Impossible d'accéder au microphone. Vérifie les permissions du navigateur.");
+      return false;
+    }
+  };
+
   const handleJoinCall = async () => {
     soundService.playSuccess();
+    const accessGranted = await requestAudioVideoAccess();
+    if (!accessGranted) return;
+
     setCallState('incall');
-    await updateDoc(doc(db, 'sessions', sessionId), { statut: 'En cours' });
+    await updateDoc(doc(db, 'sessions', roomId), { statut: 'En cours' });
   };
+
+  useEffect(() => {
+    if (!localStreamRef.current) return;
+    localStreamRef.current.getAudioTracks().forEach((track) => {
+      track.enabled = micActive;
+    });
+  }, [micActive]);
 
   const handleEndCall = async () => {
     soundService.playError();
     setCallState('ended');
-    await terminerSession(sessionId);
+    await terminerSession(roomId);
   };
 
   const formatDuration = (seconds) => {
@@ -162,6 +254,17 @@ export default function VideoConference() {
                   Caméra désactivée
                 </div>
               )}
+              <div className="absolute bottom-3 left-3 right-3 flex items-center gap-2">
+                <div className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all duration-150"
+                    style={{ width: `${Math.max(6, micLevel * 100)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-semibold text-white/90">
+                  Mic {Math.round(micLevel * 100)}%
+                </span>
+              </div>
             </div>
 
             <h3 className="text-2xl font-bold mb-2">Prêt à rejoindre la session ?</h3>
@@ -178,6 +281,7 @@ export default function VideoConference() {
               <VideoIcon className="w-5 h-5" />
               Rejoindre la conférence
             </motion.button>
+            {/* mediaError shown above button in earlier versions; kept silent here */}
           </motion.div>
         )}
 
@@ -190,7 +294,8 @@ export default function VideoConference() {
               {sessionData?.room_url ? (
                 <iframe
                   src={sessionData.room_url}
-                  allow="camera; microphone; fullscreen; display-capture; autoplay"
+                  allow="camera; microphone; fullscreen; display-capture; autoplay; encrypted-media; clipboard-write"
+                  allowFullScreen
                   className="w-full h-full min-h-[450px] border-0 rounded-3xl"
                   title="Daily Video Room"
                 />
@@ -207,7 +312,7 @@ export default function VideoConference() {
               )}
 
               {/* Inset Vidéo Locale (Picture in Picture) */}
-              <div className="absolute bottom-4 right-4 w-36 h-28 bg-black/80 rounded-2xl overflow-hidden border-2 border-[#2563eb] shadow-2xl hidden sm:block">
+                  <div className="absolute bottom-4 right-4 w-36 h-28 bg-black/80 rounded-2xl overflow-hidden border-2 border-[#2563eb] shadow-2xl hidden sm:block">
                 <video
                   ref={localVideoRef}
                   autoPlay
@@ -215,9 +320,10 @@ export default function VideoConference() {
                   muted
                   className="w-full h-full object-cover"
                 />
-                <span className="absolute bottom-1 left-2 text-[10px] text-white/80 bg-black/60 px-1.5 py-0.5 rounded">
-                  Moi
-                </span>
+                <div className="absolute bottom-1 left-2 right-2 flex items-center justify-between gap-1 text-[10px] text-white/90 bg-black/60 px-2 py-1 rounded-xl">
+                  <span>Moi</span>
+                  <span>{micActive ? `Mic ${Math.round(micLevel * 100)}%` : 'Mic off'}</span>
+                </div>
               </div>
             </div>
 
@@ -300,18 +406,29 @@ export default function VideoConference() {
       {callState === 'incall' && (
         <footer className="p-4 bg-black/50 backdrop-blur-md border-t border-white/10 flex items-center justify-center gap-4 z-20">
           {/* Bouton Micro */}
-          <button
-            onClick={() => {
-              setMicActive(!micActive);
-              soundService.playClick();
-            }}
-            className={`p-4 rounded-2xl transition-all shadow-lg ${
-              micActive ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-red-500 text-white'
-            }`}
-            title={micActive ? "Désactiver le micro" : "Activer le micro"}
-          >
-            {micActive ? <Mic className="w-6 h-6" /> : <MicOff className="w-6 h-6" />}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => {
+                setMicActive(!micActive);
+                soundService.playClick();
+              }}
+              className={`p-4 rounded-2xl transition-all shadow-lg ${
+                micActive ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-red-500 text-white'
+              }`}
+              title={micActive ? "Désactiver le micro" : "Activer le micro"}
+            >
+              {micActive ? <Mic className="w-6 h-6" /> : <MicOff className="w-6 h-6" />}
+            </button>
+            <div className="min-w-[140px] text-[11px] text-left">
+              <div className="text-[10px] uppercase tracking-[0.2em] text-white/60">Niveau micro</div>
+              <div className="h-2 rounded-full bg-white/10 overflow-hidden mt-1">
+                <div
+                  className={`h-full rounded-full ${micActive ? 'bg-emerald-400' : 'bg-red-500'}`}
+                  style={{ width: `${micActive ? Math.max(8, micLevel * 100) : 0}%` }}
+                />
+              </div>
+            </div>
+          </div>
 
           {/* Bouton Caméra */}
           <button

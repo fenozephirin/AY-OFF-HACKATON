@@ -86,7 +86,7 @@ export default function LeconPage() {
     setIsInviteModalOpen(false);
     const sessionId = await creerSessionConference(currentUser.uid, userId, cours?.titre || 'Leçon');
     if (sessionId) {
-      navigate(`/conference/${sessionId}`);
+      navigate(`/video-conference/${sessionId}`);
     }
   };
 

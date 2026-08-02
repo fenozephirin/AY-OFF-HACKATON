@@ -2,16 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search, Send, Mic, Video, Phone, User, MessageSquare, BookOpen,
-  Sparkles, ChevronRight, X, ArrowLeft
+  Sparkles, ChevronRight, X, ArrowLeft, Paperclip
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
-  envoyerMessage, getConversation, marquerCommeLu, getListeConversations
+  envoyerMessage, envoyerMessageFichier, getConversation, marquerCommeLu, getListeConversations
 } from '../firebase/messagerieService';
 import { watchUserPresence } from '../firebase/presenceService';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { useSpeechRecognition } from '../hooks/useSpeechRecognition';
+import toast from 'react-hot-toast';
 import { creerSessionConference } from '../services/videoConferenceService';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import StatutBadge from '../components/ui/StatutBadge';
@@ -34,12 +35,18 @@ export default function MessageriePage() {
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [presenceData, setPresenceData] = useState({});
+  const [isDragActive, setIsDragActive] = useState(false);
+  const [fileUploading, setFileUploading] = useState(false);
   const [callModalState, setCallModalState] = useState({
     isOpen: false,
     callType: 'video',
     interlocuteur: null,
   });
   const messagesEndRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+  const ALLOWED_PREFIXES = ['image/', 'audio/', 'video/', 'text/'];
+  const ALLOWED_EXACT = ['application/pdf', 'application/zip', 'application/json', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'];
 
   const { transcript, isListening, startListening, stopListening, resetTranscript } = useSpeechRecognition();
 
@@ -177,6 +184,105 @@ export default function MessageriePage() {
     );
 
     loadConversations();
+  };
+
+  const openFilePicker = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFileSelected = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = null;
+    await handleFileUpload(file);
+  };
+
+  const handleFileUpload = async (file) => {
+    if (!file || !currentUser || !activeInterlocuteur) return;
+
+    // Validation type
+    const isAllowedType = ALLOWED_EXACT.includes(file.type) || ALLOWED_PREFIXES.some((p) => file.type.startsWith(p));
+    if (!isAllowedType) {
+      toast.error("Type de fichier non supporté. (images, audio, vidéo, texte, PDF, ZIP)");
+      return;
+    }
+
+    // Validation taille
+    if (file.size > MAX_FILE_SIZE) {
+      toast.error(`Fichier trop volumineux (max ${Math.round(MAX_FILE_SIZE / 1024 / 1024)} MB)`);
+      return;
+    }
+
+    setFileUploading(true);
+    soundService.playClick();
+
+    // Optimistic UI: add a local uploading message so user sees progress
+    const tempId = `uploading-${Date.now()}`;
+    const tempMsg = {
+      id: tempId,
+      id_expediteur: currentUser.uid,
+      id_destinataire: activeInterlocuteur.uid,
+      contenu: '',
+      file_name: file.name,
+      file_type: file.type,
+      file_size: file.size,
+      uploading: true,
+      date_envoi: { seconds: Math.floor(Date.now() / 1000) },
+    };
+    setMessages((prev) => [...prev, tempMsg]);
+
+    try {
+      const sentMessage = await envoyerMessageFichier(
+        currentUser.uid,
+        activeInterlocuteur.uid,
+        file,
+        courseParam || null
+      );
+
+      if (sentMessage && sentMessage.id) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setMessages((prev) => [...prev, sentMessage]);
+        loadConversations();
+        toast.success('Fichier envoyé');
+      } else {
+        throw new Error('Aucun message de retour après envoi de fichier');
+      }
+    } catch (e) {
+      console.error('Erreur upload de fichier :', e);
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, uploading: false, uploadError: true } : m)));
+      toast.error('Échec de l’envoi du fichier');
+    } finally {
+      setFileUploading(false);
+      setIsDragActive(false);
+    }
+  };
+
+  const handleDragEnter = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragActive(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragActive(false);
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragActive(true);
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragActive(false);
+
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+    await handleFileUpload(file);
   };
 
   // Démarrer un appel vocal
@@ -419,45 +525,82 @@ export default function MessageriePage() {
               </div>
 
               {/* Zone de Saisie */}
-              <form onSubmit={handleSendMessage} className="p-3 border-t border-gray-100 bg-white flex items-center gap-2">
-                {/* Bouton Micro Speech-to-Text */}
-                <button
-                  type="button"
-                  onClick={isListening ? stopListening : startListening}
-                  className={`p-2.5 rounded-xl transition-all ${
-                    isListening
-                      ? 'bg-red-500 text-white animate-pulse'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                  title={isListening ? "Arrêter la dictée" : "Dictée vocale"}
-                >
-                  <Mic className="w-5 h-5" />
-                </button>
+              <div
+                className={`p-3 border-t border-gray-100 bg-white flex items-center gap-2 transition-all ${
+                  isDragActive ? 'border-[#2563eb] bg-[#eff6ff]' : ''
+                }`}
+                onDragEnter={handleDragEnter}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+              >
+                <form onSubmit={handleSendMessage} className="flex-1 flex items-center gap-2">
+                  {/* Bouton Micro Speech-to-Text */}
+                  <button
+                    type="button"
+                    onClick={isListening ? stopListening : startListening}
+                    className={`p-2.5 rounded-xl transition-all ${
+                      isListening
+                        ? 'bg-red-500 text-white animate-pulse'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                    title={isListening ? "Arrêter la dictée" : "Dictée vocale"}
+                  >
+                    <Mic className="w-5 h-5" />
+                  </button>
 
-                {/* Input Texte */}
-                <input
-                  type="text"
-                  placeholder={isListening ? "Écoute en cours..." : "Écris ton message..."}
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  className="flex-1 px-4 py-2.5 text-sm bg-gray-50 rounded-xl border border-gray-200 focus:outline-none focus:border-[#2563eb] transition-all"
-                />
+                  {/* Bouton upload de fichier */}
+                  <button
+                    type="button"
+                    onClick={openFilePicker}
+                    disabled={!activeInterlocuteur || fileUploading}
+                    className={`p-2.5 rounded-xl transition-all ${
+                      fileUploading
+                        ? 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                    title="Envoyer un fichier"
+                  >
+                    <Paperclip className="w-5 h-5" />
+                  </button>
 
-                {/* Bouton Envoi */}
-                <motion.button
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                  type="submit"
-                  disabled={!inputText.trim()}
-                  className={`p-2.5 rounded-xl text-white font-medium shadow-md transition-all ${
-                    inputText.trim()
-                      ? 'bg-[#2563eb] hover:bg-[#1d4ed8] shadow-[#2563eb]/30'
-                      : 'bg-gray-300 cursor-not-allowed'
-                  }`}
-                >
-                  <Send className="w-5 h-5" />
-                </motion.button>
-              </form>
+                  {fileUploading && (
+                    <span className="text-xs text-[#2563eb] font-semibold ml-2 animate-pulse">Envoi...</span>
+                  )}
+
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="*/*"
+                    onChange={handleFileSelected}
+                    className="hidden"
+                  />
+
+                  {/* Input Texte */}
+                  <input
+                    type="text"
+                    placeholder={isDragActive ? "Déposez un fichier ici pour l'envoyer" : isListening ? "Écoute en cours..." : "Écris ton message..."}
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    className="flex-1 px-4 py-2.5 text-sm bg-gray-50 rounded-xl border border-gray-200 focus:outline-none focus:border-[#2563eb] transition-all"
+                  />
+
+                  {/* Bouton Envoi */}
+                  <motion.button
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                    type="submit"
+                    disabled={!inputText.trim() || fileUploading}
+                    className={`p-2.5 rounded-xl text-white font-medium shadow-md transition-all ${
+                      inputText.trim() && !fileUploading
+                        ? 'bg-[#2563eb] hover:bg-[#1d4ed8] shadow-[#2563eb]/30'
+                        : 'bg-gray-300 cursor-not-allowed'
+                    }`}
+                  >
+                    <Send className="w-5 h-5" />
+                  </motion.button>
+                </form>
+              </div>
             </>
           ) : (
             /* État vide si aucune conversation sélectionnée */
